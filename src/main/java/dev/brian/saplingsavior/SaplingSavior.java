@@ -5,6 +5,8 @@ import java.util.Collections;
 import java.util.List;
 
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -13,11 +15,14 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.SaplingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -31,6 +36,9 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Tree-felling mods break logs and leaves in one tick, so "is there a tree here" is decided
  * when the item spawns. Planting itself is queued and budgeted per tick.
+ *
+ * <p>Drops from a sapling or container a player broke, or from a player who died, are not loot from
+ * a tree; they are filtered out at the end of the tick (some of these events fire after the drops spawn).
  */
 public class SaplingSavior implements ModInitializer {
 	public static final String MOD_ID = "sapling_savior";
@@ -42,8 +50,18 @@ public class SaplingSavior implements ModInitializer {
 	private static final int TREE_RANGE = 6;
 	/** Plantings per tick; a felled forest is spread over a few ticks instead of one long one. */
 	private static final int MAX_PER_TICK = 32;
+	/** Ignore radius around a player-broken sapling or container (drops land inside that block). */
+	private static final int BROKEN_BLOCK_RADIUS = 1;
+	/** Ignore radius around a player who died (items spawn at eye height and scatter). */
+	private static final int DEATH_RADIUS = 2;
+	/** How often stale leaf-decay timers are pruned. */
+	private static final int PRUNE_INTERVAL = 100;
+
+	/** Fast-leaf-decay timers, used by the LeavesBlock mixin. Server thread only. */
+	public static final LeafDecayTimers<ServerLevel> LEAF_TIMERS = new LeafDecayTimers<>();
 
 	private final PlantQueue<Pending> queue = new PlantQueue<>();
+	private final IgnoreZones<ServerLevel> ignore = new IgnoreZones<>();
 
 	private record Pending(ServerLevel level, ItemEntity item, BlockPos origin) {}
 
@@ -55,14 +73,38 @@ public class SaplingSavior implements ModInitializer {
 				queue.add(new Pending(level, item, item.blockPosition()), level.getServer().getTickCount());
 			}
 		});
+		// A player breaking a sapling wants the item, and a broken chest's contents are not tree loot.
+		PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, blockEntity) -> {
+			if (level instanceof ServerLevel serverLevel
+					&& (state.getBlock() instanceof SaplingBlock || blockEntity instanceof Container)) {
+				ignore.add(serverLevel, pos.getX(), pos.getY(), pos.getZ(), BROKEN_BLOCK_RADIUS);
+			}
+		});
+		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+			if (entity instanceof ServerPlayer player) {
+				BlockPos pos = player.blockPosition();
+				ignore.add(player.level(), pos.getX(), pos.getY(), pos.getZ(), DEATH_RADIUS);
+			}
+		});
 		// Planting happens at the end of the tick, never inside the loot/decay code that spawned the item.
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (server.getTickCount() % PRUNE_INTERVAL == 0) {
+				for (ServerLevel level : server.getAllLevels()) LEAF_TIMERS.prune(level, level.getGameTime());
+			}
+			if (!ignore.isEmpty()) {
+				queue.removeIf(p -> ignore.contains(p.level(), p.origin().getX(), p.origin().getY(), p.origin().getZ()));
+				ignore.clear();
+			}
 			if (queue.isEmpty()) return;
 			for (Pending p : queue.take(server.getTickCount(), MAX_PER_TICK)) {
 				if (!p.item().isRemoved()) tryPlant(p);
 			}
 		});
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> queue.clear());
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+			queue.clear();
+			ignore.clear();
+			LEAF_TIMERS.clearAll();
+		});
 	}
 
 	/** Loot drops are brand new and have no thrower; this skips player-thrown and reloaded items. */
@@ -81,8 +123,9 @@ public class SaplingSavior implements ModInitializer {
 		SaplingBlock sapling = saplingBlockOf(item.getItem());
 		if (sapling == null) return;
 
-		BlockPos target = findLanding(level, p.origin());
-		if (target == null) return;
+		BlockPos target = findLanding(level, item.blockPosition());
+		// Never plant into a crop field.
+		if (target == null || level.getBlockState(target.below()).is(Blocks.FARMLAND)) return;
 		BlockState state = sapling.defaultBlockState();
 		// Another mod (a replanter, say) may have planted here first; then the spot is simply not free.
 		if (!level.getBlockState(target).canBeReplaced() || !level.getFluidState(target).isEmpty()

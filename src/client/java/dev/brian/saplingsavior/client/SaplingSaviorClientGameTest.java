@@ -14,7 +14,8 @@ import net.minecraft.world.phys.AABB;
 
 /**
  * Drops saplings under a leaf canopy and asserts they plant themselves, respecting the 4-block
- * spacing, with dark oak exempt for 2x2 clusters. Run with {@code .\gradlew.bat runClientGameTest}.
+ * spacing, with dark and pale oak exempt for 2x2 clusters. Saplings a player breaks, chest contents
+ * and death drops stay items, and nothing is planted on farmland. Run with {@code .\gradlew.bat runClientGameTest}.
  */
 public class SaplingSaviorClientGameTest implements FabricClientGameTest {
 	private static void cmd(TestServerContext server, String fmt, Object... args) {
@@ -81,6 +82,11 @@ public class SaplingSaviorClientGameTest implements FabricClientGameTest {
 			fastLeafDecay(context, server, x, y + 12, z + 20);
 			fellingModSameTick(context, server, x, y, z);
 			burst(context, server, x, y, z + 30);
+			paleOakTwoByTwo(context, server, x + 40, y, z);
+			notOnFarmland(context, server, x + 40, y, z + 10);
+			playerBrokenSaplingStaysItem(context, server, x + 40, y, z + 20);
+			chestContentsStayItems(context, server, x + 40, y, z + 30);
+			deathDropsStayItems(context, server, x + 40, y, z + 40); // last: kills the player
 		}
 	}
 
@@ -180,5 +186,94 @@ public class SaplingSaviorClientGameTest implements FabricClientGameTest {
 		expect(leavesNear(server, x, y, z) == 0, "leaves without a log did not decay quickly: " + leavesNear(server, x, y, z) + " left");
 		expect(leavesNear(server, bx, y, z) == 8, "persistent leaves must not decay");
 		expect(leavesNear(server, cx, y, z) == 8, "leaves next to a log must not decay");
+	}
+
+	/** Dirt floor, air, and a persistent leaf roof: a "tree" that never decays. */
+	private static void canopy(ClientGameTestContext context, TestServerContext server, int x, int y, int z) {
+		cmd(server, "fill %d %d %d %d %d %d dirt", x, y - 1, z, x + 8, y - 1, z + 8);
+		cmd(server, "fill %d %d %d %d %d %d air", x, y, z, x + 8, y + 6, z + 8);
+		cmd(server, "fill %d %d %d %d %d %d oak_leaves[persistent=true]", x, y + 5, z, x + 8, y + 5, z + 8);
+		context.waitTicks(5);
+	}
+
+	private static int saplingsOnFloor(TestServerContext server, int x, int y, int z) {
+		return server.computeOnServer(s -> {
+			int n = 0;
+			for (BlockPos pos : BlockPos.betweenClosed(x, y, z, x + 8, y, z + 8)) {
+				if (s.overworld().getBlockState(pos).getBlock() instanceof net.minecraft.world.level.block.SaplingBlock) n++;
+			}
+			return n;
+		});
+	}
+
+	private static int itemsIn(TestServerContext server, int x, int y, int z) {
+		return server.computeOnServer(s -> s.overworld().getEntitiesOfClass(ItemEntity.class,
+				new AABB(x - 2, y - 2, z - 2, x + 11, y + 6, z + 11)).size());
+	}
+
+	private static void paleOakTwoByTwo(ClientGameTestContext context, TestServerContext server, int x, int y, int z) {
+		canopy(context, server, x, y, z);
+		int[][] offs = { { 2, 2 }, { 3, 2 }, { 2, 3 }, { 3, 3 } };
+		for (int[] off : offs) {
+			drop(server, "pale_oak_sapling", x + off[0], y + 3, z + off[1]);
+			context.waitTicks(10);
+		}
+		for (int[] off : offs) {
+			expect(isBlock(server, new BlockPos(x + off[0], y, z + off[1]), Blocks.PALE_OAK_SAPLING),
+					"pale oak 2x2 missing at " + off[0] + "," + off[1]);
+		}
+	}
+
+	private static void notOnFarmland(ClientGameTestContext context, TestServerContext server, int x, int y, int z) {
+		canopy(context, server, x, y, z);
+		cmd(server, "setblock %d %d %d farmland", x + 4, y - 1, z + 4);
+		context.waitTicks(2);
+		drop(server, "oak_sapling", x + 4, y + 3, z + 4);
+		context.waitTicks(10);
+		expect(!isBlock(server, new BlockPos(x + 4, y, z + 4), Blocks.OAK_SAPLING), "sapling planted on farmland");
+		expect(itemsNear(server, new BlockPos(x + 4, y, z + 4)) == 1, "sapling over farmland must stay an item");
+	}
+
+	private static void survivalPlayerBreaks(TestServerContext server, BlockPos pos) {
+		cmd(server, "gamemode survival @a");
+		server.computeOnServer(s -> s.getPlayerList().getPlayers().get(0).gameMode.destroyBlock(pos));
+	}
+
+	/** A player breaking a sapling under a tree gets the item; it must not replant in the same tick. */
+	private static void playerBrokenSaplingStaysItem(ClientGameTestContext context, TestServerContext server, int x, int y, int z) {
+		canopy(context, server, x, y, z);
+		BlockPos spot = new BlockPos(x + 4, y, z + 4);
+		cmd(server, "setblock %d %d %d oak_sapling", spot.getX(), spot.getY(), spot.getZ());
+		context.waitTicks(2);
+		survivalPlayerBreaks(server, spot);
+		context.waitTicks(10);
+		expect(!isBlock(server, spot, Blocks.OAK_SAPLING), "player-broken sapling was replanted");
+		expect(itemsNear(server, spot) == 1, "player-broken sapling must stay an item");
+	}
+
+	/** A chest of saplings broken under a tree spills items, not a sapling field. */
+	private static void chestContentsStayItems(ClientGameTestContext context, TestServerContext server, int x, int y, int z) {
+		canopy(context, server, x, y, z);
+		BlockPos chest = new BlockPos(x + 4, y, z + 4);
+		cmd(server, "setblock %d %d %d chest{Items:[{Slot:0b,id:\"oak_sapling\",count:5}]}", chest.getX(), chest.getY(), chest.getZ());
+		context.waitTicks(2);
+		survivalPlayerBreaks(server, chest);
+		context.waitTicks(10);
+		expect(saplingsOnFloor(server, x, y, z) == 0, "saplings from a broken chest were planted");
+		expect(itemsIn(server, x, y, z) >= 1, "chest contents should be on the ground");
+	}
+
+	/** A player dying under a tree with saplings keeps them as items. Kills the player, so run last. */
+	private static void deathDropsStayItems(ClientGameTestContext context, TestServerContext server, int x, int y, int z) {
+		canopy(context, server, x, y, z);
+		cmd(server, "gamerule immediate_respawn true");
+		cmd(server, "tp @a %d %d %d", x + 4, y, z + 4);
+		cmd(server, "clear @a");
+		cmd(server, "give @a oak_sapling 5");
+		context.waitTicks(5);
+		cmd(server, "kill @a");
+		context.waitTicks(20);
+		expect(saplingsOnFloor(server, x, y, z) == 0, "death drops were planted");
+		expect(itemsIn(server, x, y, z) >= 1, "death drops should be on the ground");
 	}
 }

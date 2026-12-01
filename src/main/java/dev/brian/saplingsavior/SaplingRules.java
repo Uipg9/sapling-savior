@@ -17,7 +17,8 @@ public final class SaplingRules {
 
 	/** Species that need four saplings in a 2x2 to grow their big variant. */
 	public static boolean isTwoByTwoSpecies(String saplingPath) {
-		return saplingPath.equals("dark_oak_sapling") || saplingPath.equals("jungle_sapling");
+		return saplingPath.equals("dark_oak_sapling") || saplingPath.equals("pale_oak_sapling")
+				|| saplingPath.equals("jungle_sapling");
 	}
 
 	public static boolean canPlant(String type, List<Neighbor> neighbors) {

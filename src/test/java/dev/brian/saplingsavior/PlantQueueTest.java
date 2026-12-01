@@ -49,4 +49,12 @@ class PlantQueueTest {
 		assertTrue(q.isEmpty());
 		assertEquals(0, q.size());
 	}
+
+	@Test
+	void removeIfDropsMatchingEntriesAndKeepsOrder() {
+		PlantQueue<Integer> q = new PlantQueue<>();
+		for (int i = 0; i < 5; i++) q.add(i, 0);
+		q.removeIf(i -> i % 2 == 1);
+		assertEquals(List.of(0, 2, 4), q.take(0, 10));
+	}
 }

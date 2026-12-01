@@ -3,6 +3,7 @@ package dev.brian.saplingsavior;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Predicate;
 
 /**
  * FIFO of pending plantings with a per-tick budget and an expiry, so a burst of drops (a felled
@@ -28,6 +29,11 @@ public final class PlantQueue<T> {
 			if (nowTick - e.tick() <= EXPIRE_TICKS) out.add(e.value());
 		}
 		return out;
+	}
+
+	/** Drops every pending entry whose value matches, keeping the order of the rest. */
+	public void removeIf(Predicate<? super T> filter) {
+		entries.removeIf(e -> filter.test(e.value()));
 	}
 
 	public int size() {

@@ -23,17 +23,24 @@ class LeafDecayRulesTest {
 
 	@Test
 	void healthyLeafDoesNothing() {
-		assertEquals(LeafDecayRules.Step.NONE, LeafDecayRules.next(false, false));
-		assertEquals(LeafDecayRules.Step.NONE, LeafDecayRules.next(true, false));
+		assertEquals(LeafDecayRules.Step.NONE, LeafDecayRules.next(false, null, 100));
+		assertEquals(LeafDecayRules.Step.NONE, LeafDecayRules.next(false, 90L, 100));
 	}
 
 	@Test
-	void newlyDecayingLeafIsScheduled() {
-		assertEquals(LeafDecayRules.Step.SCHEDULE, LeafDecayRules.next(false, true));
+	void decayingLeafWithoutTimerGetsARandomDelay() {
+		assertEquals(LeafDecayRules.Step.SCHEDULE, LeafDecayRules.next(true, null, 100));
 	}
 
 	@Test
-	void leafThatWasAlreadyDecayingIsRemoved() {
-		assertEquals(LeafDecayRules.Step.REMOVE, LeafDecayRules.next(true, true));
+	void earlyTickFromANeighbourWaitsForItsOwnDelay() {
+		// A neighbouring leaf vanished and vanilla scheduled this leaf 1 tick later: no cascade.
+		assertEquals(LeafDecayRules.Step.WAIT, LeafDecayRules.next(true, 120L, 101));
+	}
+
+	@Test
+	void leafIsRemovedOnceItsDelayElapsed() {
+		assertEquals(LeafDecayRules.Step.REMOVE, LeafDecayRules.next(true, 120L, 120));
+		assertEquals(LeafDecayRules.Step.REMOVE, LeafDecayRules.next(true, 120L, 125));
 	}
 }

@@ -85,6 +85,15 @@ class SaplingRulesTest {
 	void exemptSpeciesList() {
 		assertTrue(SaplingRules.isTwoByTwoSpecies("dark_oak_sapling"));
 		assertTrue(SaplingRules.isTwoByTwoSpecies("jungle_sapling"));
+		assertTrue(SaplingRules.isTwoByTwoSpecies("pale_oak_sapling"));
 		assertFalse(SaplingRules.isTwoByTwoSpecies("spruce_sapling"));
+	}
+
+	@Test
+	void paleOakClustersLikeDarkOak() {
+		// Pale oak only grows as a 2x2, so it needs the same exemption as dark oak.
+		assertTrue(SaplingRules.canPlant("pale_oak_sapling", List.of(
+				n("pale_oak_sapling", 1, 0, 0), n("pale_oak_sapling", 0, 0, 1), n("pale_oak_sapling", 1, 0, 1))));
+		assertFalse(SaplingRules.canPlant("pale_oak_sapling", List.of(n("dark_oak_sapling", 1, 0, 0))));
 	}
 }
