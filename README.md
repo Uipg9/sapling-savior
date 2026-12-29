@@ -1,7 +1,7 @@
 # Sapling Savior
 
 Saplings that drop when you chop a tree or its leaves decay plant themselves. A Fabric mod for
-**Minecraft 26.3** (Java 25, Mojang names). Server-side logic, so it works in singleplayer and on servers.
+**Minecraft 26.4** (Java 25, Mojang names). Server-side logic, so it works in singleplayer and on servers.
 
 ## Behavior
 
